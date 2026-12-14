@@ -4,7 +4,7 @@ This project estimates bone age based on spatial features extracted from multipl
 
 -  [Requirements](#requirements)
 -  [DeepTICy Structure-Based Evaluation](#deepticy-structure-based-evaluation)
--  [Workflow](#workflow)
+-  [Bone Age Estimation Workflow](#workflow)
    - [0. Libraries and Parameters](#0-libraries-and-parameters)
    - [1. Data Loading](#1-data-loading)
    - [2. Data Inspection and Preprocessing](#2-data-inspection-and-preprocessing)
@@ -14,34 +14,45 @@ This project estimates bone age based on spatial features extracted from multipl
    - [6. Visualization](#6-visualization)
 
 -  [Usage](#usage)
--  [Example](#example)
+-  [Demo](#demo)
+-  [License](#license)
 
 ---
 
 ## Requirements
 
-This pipeline relies on several Python packages, which can be installed automatically via the provided Conda environment file. 
+The [portable Conda environment](environment-portable.yml) specifies Python 3.12, JupyterLab 4, and the dependencies for the notebooks and evaluation scripts. Use it on Apple Silicon macOS and x86-64 Windows. Conda dependency resolution was verified for Windows. The original [macOS environment export](environment.yml) is included for reference.
+
+The notebooks for the bone age estimation and DeepTICy evaluation can run on a laptop without special hardware. The full bone-age estimation workflow takes approximately **12-16 hours** on the full study dataset on a 14-inch MacBook Pro with an Apple M3 Pro chip and 18 GB of memory. The DeepTICy evaluation also runs on this laptop. The 64 GB in the example SLURM scripts is the memory reservation for each cluster job.
 
 ### Installation
 
-1. Ensure you have [Conda](https://docs.conda.io/en/latest/miniconda.html) installed on your system.
-2. Clone the repository and navigate to the directory
-3. Create the Conda environment using the environment.yml file:
+1. Install [Conda](https://docs.conda.io/en/latest/miniconda.html). Use a terminal on macOS or a Conda prompt on Windows.
+2. Clone the repository and open its root directory.
    ```bash
-   conda env create -f environment.yml
-4. Activate the environment:
+   git clone https://github.com/MLO-lab/BoneAgeEstimation.git
+   cd BoneAgeEstimation
+   ```
+3. Create the environment.
+   ```bash
+   conda env create -f environment-portable.yml
+   ```
+4. Activate the environment.
    ```bash
    conda activate BoneAgeEstimation
    ```
 
-These commands will set up the necessary environment with all required dependencies.
-### Data Arrangement
-To ensure proper functionality, organize your data in the following folder structure within the project's root directory:
+**Typical installation time.** Cloning the repository and creating the environment typically takes under 30 minutes with Conda already installed. Creating the environment from a fresh package cache took about 3 minutes on macOS 26.7 (Apple Silicon) with Conda 23.11.0. Download speed and the local package cache affect installation time.
 
-**data_bone_age**: Organize other data files following this structure:
-  - **`<condition>/`**: For the condition of interest (e.g., "3mo", "5fu30d"). One subfolder for one condition. The .ims files should be placed under the corresponding condition folder.
-  - **`affinity_matrices/`**: For cluster affinity matrices.
-  - The positions CSV files should be placed under the folder directly.
+### Data Arrangement
+The full workflow in [`BoneAge.ipynb`](BoneAge.ipynb) uses the following inputs under `data_bone_age/` in the repository root. Supply these files before running the notebook.
+
+- **Position CSVs** go directly in `data_bone_age/`. Use lowercase `hsc`, `rd`, or `ckit` in the filenames to identify the cell type. Each CSV needs the columns `Position.X`, `Position.Y`, `Position.Z`, `age`, `clusters`, and `bone`. Supply coordinates in micrometers. The notebook converts them to pixels using voxel sizes of 0.7575 µm in X and Y and 2.5 µm in Z. Update these values for your images.
+- **Imaris images** go in condition folders such as `data_bone_age/3mo/`. The study notebook also looks for `12mo`, `20mo`, `5fu30d`, and `5fu60d`. The loader selects `.ims` filenames containing `Bone` and joins the first two space-separated parts of the filename with an underscore to obtain the `bone` ID. The notebook uses the first channel for the bone image and the second for DAPI.
+- **affinity_matrices**: For cluster affinity matrices.
+
+The checkout includes the outline files for the alignment demo. The full study inputs are separate.
+
 --- 
 ## DeepTICy Structure-Based Evaluation
 
@@ -49,7 +60,7 @@ This repository also contains the structure-based evaluation framework used to a
 
 The evaluation methodology and code in [`DeepTICy_structure_based_eval/`](DeepTICy_structure_based_eval/) were developed and implemented here. The framework compares predicted and ground-truth structures in 3D Imaris (`.ims`) images at multiple levels:
 
-- **Topology-aware evaluation**: clDice-based comparison of skeletonized structures.
+- **Center line-based evaluation**: Center line Dice (clDice) based comparison of skeletonized structures.
 - **Surface-based evaluation**: Surface Dice (sfDice) with a physical-distance tolerance.
 - **Object-level evaluation**: Centroid-based matching and confusion-matrix analysis for megakaryocytes and adipocytes.
 
@@ -63,8 +74,26 @@ The evaluation methodology and code in [`DeepTICy_structure_based_eval/`](DeepTI
 
 The command-line scripts generate summary CSV files, detailed JSON results, and metadata files containing the evaluation parameters.
 
+### Run the evaluation
+
+With the Conda environment active, run these commands from the repository root. Replace the example paths and set the zero-based channel indices, thresholds, and voxel sizes for your images.
+
+```bash
+python DeepTICy_structure_based_eval/structure_based_eval_cldice.py \
+  --ims_path /path/to/arteries.ims --ch_gt 2 --ch_pred 1 \
+  --t_gt 1 --t_pred 1 --vz 2.5 --vy 0.7575 --vx 0.7575
+
+python DeepTICy_structure_based_eval/structure_based_eval_sfdice.py \
+  --ims_path /path/to/sinusoids.ims --ch_gt 0 --ch_pred 1 \
+  --t_gt 10 --t_pred 10 --vz 2.5 --vy 0.7575 --vx 0.7575
+```
+
+Both commands write to `results_bone_age/` by default. Run either script with `--help` for the full list of parameters. Bring your own Imaris file containing both ground-truth and prediction channels.
+
+For object-level evaluation, open [`MK_Adipocytes_object_eval.ipynb`](DeepTICy_structure_based_eval/MK_Adipocytes_object_eval.ipynb) with the notebook folder as its working directory. Supply the Imaris position exports under `data_prediction_metric/MKs/` or `data_prediction_metric/Adipocytes/`. Filenames must contain the selected age and the appropriate imaged or predicted label (`iMK`, `pMK`, `iAdipo`, or `pAdipo`) and end in `_Position.csv`. The notebook skips the first three rows and reads `Position X`, `Position Y`, and `Position Z`. Review the study-specific coordinate offsets and matching distance, then create the `results_bone_age/` folder in the notebook's working directory before running all cells. The output CSV reports TP, FP, FN, precision, recall, and F1 score.
+
 ---
-## Workflow
+## Bone Age Estimation Workflow
 
 ### 0. Libraries and Parameters
 This section initializes the required libraries and sets user-defined parameters.
@@ -106,15 +135,23 @@ This section generates various visualizations to interpret the results of the bo
 
 ## Usage
 
-1. **Run each section of the pipeline sequentially**, ensuring all paths and parameters are correctly set for your specific dataset.
-2. **Inspect intermediate visualizations** to verify data quality and make adjustments as needed.
-3. **Save output figures** and clustering data as needed for further analysis or reporting.
+1. Start JupyterLab from the repository root with `python -m jupyterlab` in the activated environment. Open [`BoneAge.ipynb`](BoneAge.ipynb) and select the kernel from that environment.
+2. Update the input paths, cohort labels, reference bone ID, orientation settings, and voxel sizes for your dataset. Run the sections in order after reviewing these settings.
+3. Inspect the intermediate visualizations and adjust settings as needed. The notebook writes results and model artifacts under `results_bone_age/`. Save any additional figures you need from the notebook.
 
 ---
-## Example
-The transforamtion.ipynb notebook serves as an example illustrating the transformation of the bone samples to a reference space. It used the real outlines saved under the folder `examples`, which includes the following steps:
-1. **Parameter Setting**: Keep the parameters as they are, or adjust them according to your needs based on the recommendations in the notebook.
-2. **Outline Visualization**: Visualize the outlines of the bone samples.
-3. **Generate Data**: Randomly generate data as the cells. Optionally, we also included horizontal lines as anoter example of the data.
-4. **Generate Structured Anchors**: Generate structured anchors for the transformation.
-5. **Perform Transformation**: Perform the transformation of the data to the reference space.
+## Demo
+
+[`transformation.ipynb`](transformation.ipynb) aligns simulated cell positions between two real bone outlines bundled in [`examples/`](examples/).
+
+1. From the repository root, activate `BoneAgeEstimation` and run `python -m jupyterlab`.
+2. Open `transformation.ipynb` and select the Python kernel from the activated environment.
+3. Keep the default parameters and choose **Run → Run All Cells**.
+
+**Expected output.** The notebook displays the original and reference outlines, simulated positions, alignment anchors, and a final before-and-after plot of the positions mapped into the reference bone. By default, the plot also shows a horizontal line of points to illustrate the transformation. The simulated points are randomly generated, so their locations and counts vary between runs.
+
+**Demo runtime.** About 7 seconds in a headless run with the default settings and a warm Matplotlib cache on macOS 26.7 (Apple Silicon) using the portable environment. First-run startup and font-cache setup can add time.
+
+## License
+
+The code is available under the [BSD 3-Clause License](LICENSE). The source is hosted in the [BoneAgeEstimation GitHub repository](https://github.com/MLO-lab/BoneAgeEstimation).
